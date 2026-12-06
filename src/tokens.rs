@@ -12,7 +12,7 @@ pub struct Span {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Token {
+pub enum Token<'a> {
     LeftBracket,  // [
     RightBracket, // ]
     LeftBrace,    // {
@@ -20,7 +20,10 @@ pub enum Token {
     Equals,       // =
     Comma,        // ,
     Period,       // .
-    Newline,
+    Newline,      // \n
+    Colon,        // :
+
+    Keylike(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub struct TokenError {
     pub at: usize, // byte offset
     pub found: char,
 }
+
 /// Reads TOML source one character at a time.
 ///
 /// The tokenizer borrows the source and keeps a byte offset into it. The
@@ -77,10 +81,10 @@ impl<'a> Tokenizer<'a> {
             }
         }
 
-        // 3. remember where this token starts
+        // remember where this token starts
         let start = self.pos;
 
-        // 4. take one chare and decide which token it is
+        // take one chare and decide which token it is
         let token = match self.bump_char() {
             None => return Ok(None),
             Some('[') => Token::LeftBracket,
@@ -89,8 +93,13 @@ impl<'a> Tokenizer<'a> {
             Some('}') => Token::RightBrace,
             Some('=') => Token::Equals,
             Some(',') => Token::Comma,
+            Some(':') => Token::Colon,
             Some('\n') => Token::Newline,
             Some('.') => Token::Period,
+            Some(c) if is_keylike(c) => {
+                self.take_while(is_keylike);
+                Token::Keylike(&self.src[start..self.pos])
+            }
             Some(c) => {
                 return Err(TokenError {
                     at: start,
@@ -99,7 +108,7 @@ impl<'a> Tokenizer<'a> {
             }
         };
 
-        // 5. return the token with its span
+        // return the token with its span
         Ok(Some((
             Span {
                 start,
@@ -109,6 +118,7 @@ impl<'a> Tokenizer<'a> {
         )))
     }
 
+    /// Look at the next char without taking it
     fn peek_char(&self) -> Option<char> {
         let rest = &self.src[self.pos..];
         if rest.starts_with("\r\n") {
@@ -116,6 +126,7 @@ impl<'a> Tokenizer<'a> {
         }
         rest.chars().next()
     }
+
     /// Takes the next char. A `\r\n` pair is returned as a single `'\n'`,
     /// so the rest of the tokenizer never sees `\r` before a newline.
     fn bump_char(&mut self) -> Option<char> {
@@ -135,6 +146,21 @@ impl<'a> Tokenizer<'a> {
             return true;
         }
         false
+    }
+
+    /// Takes chars while `keep` returns `true`, and returns
+    /// the text taken. Stops in front of the first char that
+    /// doesn't match.
+    fn take_while(&mut self, keep: impl Fn(char) -> bool) -> &'a str {
+        let start = self.pos;
+        while let Some(c) = self.peek_char() {
+            if keep(c) {
+                self.bump_char();
+            } else {
+                break;
+            }
+        }
+        &self.src[start..self.pos]
     }
 }
 
