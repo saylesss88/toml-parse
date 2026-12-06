@@ -11,6 +11,23 @@ pub struct Span {
     pub end: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Token {
+    LeftBracket,  // [
+    RightBracket, // ]
+    LeftBrace,    // {
+    RightBrace,   // }
+    Equals,       // =
+    Comma,        // ,
+    Period,       // .
+    Newline,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TokenError {
+    pub at: usize, // byte offset
+    pub found: char,
+}
 /// Reads TOML source one character at a time.
 ///
 /// The tokenizer borrows the source and keeps a byte offset into it. The
@@ -30,6 +47,66 @@ impl<'a> Tokenizer<'a> {
         // Eat utf-8 BOM
         t.eatc('\u{feff}');
         t
+    }
+
+    /// Returns the next token and the span of source text it came from.
+    ///
+    /// Spaces, tabs and comments before the token are skipped and are not
+    /// part of its span. Newlines are not skipped: they end statements in
+    /// TOML, so they are returned as [`Token::Newline`].
+    ///
+    /// Returns `Ok(None)` at the end of the input.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TokenError`] if the next character cannot start a token.
+    /// The error's offset points at that character.
+    pub fn next(&mut self) -> Result<Option<(Span, Token)>, TokenError> {
+        // 1. skip spaces and tabs
+        while matches!(self.peek_char(), Some(' ' | '\t')) {
+            self.bump_char();
+        }
+
+        // 2. if '#', skip up to (not including) the newline
+        if self.peek_char() == Some('#') {
+            while let Some(c) = self.peek_char() {
+                if c == '\n' {
+                    break;
+                }
+                self.bump_char();
+            }
+        }
+
+        // 3. remember where this token starts
+        let start = self.pos;
+
+        // 4. take one chare and decide which token it is
+        let token = match self.bump_char() {
+            None => return Ok(None),
+            Some('[') => Token::LeftBracket,
+            Some(']') => Token::RightBracket,
+            Some('{') => Token::LeftBrace,
+            Some('}') => Token::RightBrace,
+            Some('=') => Token::Equals,
+            Some(',') => Token::Comma,
+            Some('\n') => Token::Newline,
+            Some('.') => Token::Period,
+            Some(c) => {
+                return Err(TokenError {
+                    at: start,
+                    found: c,
+                });
+            }
+        };
+
+        // 5. return the token with its span
+        Ok(Some((
+            Span {
+                start,
+                end: self.pos,
+            },
+            token,
+        )))
     }
 
     fn peek_char(&self) -> Option<char> {
@@ -89,6 +166,15 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tokens(src: &str) -> Vec<Token> {
+        let mut t = Tokenizer::new(src);
+        let mut out = Vec::new();
+        while let Some((_span, tok)) = t.next().unwrap() {
+            out.push(tok);
+        }
+        out
+    }
 
     #[test]
     fn line_col_works() {
@@ -179,5 +265,69 @@ mod tests {
         // right char: returns true, moves past it
         assert!(tok.eatc('a'));
         assert_eq!(tok.peek_char(), Some(' '));
+    }
+
+    #[test]
+    fn tokens_have_spans() {
+        let mut t = Tokenizer::new(" [\r\n");
+        assert_eq!(
+            t.next(),
+            Ok(Some((Span { start: 1, end: 2 }, Token::LeftBracket)))
+        );
+        assert_eq!(
+            t.next(),
+            Ok(Some((Span { start: 2, end: 4 }, Token::Newline)))
+        );
+        assert_eq!(t.next(), Ok(None));
+    }
+
+    #[test]
+    fn punctuation() {
+        use Token::*;
+        assert_eq!(
+            tokens("[]{}=,."),
+            vec![
+                LeftBracket,
+                RightBracket,
+                LeftBrace,
+                RightBrace,
+                Equals,
+                Comma,
+                Period
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_spaces_and_tabs() {
+        assert_eq!(
+            tokens(" [ \t] "),
+            vec![Token::LeftBracket, Token::RightBracket]
+        );
+    }
+
+    #[test]
+    fn comments_are_skipped_but_their_newline_is_kept() {
+        use Token::*;
+        assert_eq!(
+            tokens("[ # hi\n]"),
+            vec![LeftBracket, Newline, RightBracket]
+        );
+    }
+
+    #[test]
+    fn empty_and_blank_input() {
+        assert_eq!(tokens(""), vec![]);
+        assert_eq!(tokens("   # only a comment"), vec![]);
+    }
+
+    #[test]
+    fn unexpected_char_is_an_error() {
+        let mut t = Tokenizer::new("[ a");
+        assert_eq!(
+            t.next(),
+            Ok(Some((Span { start: 0, end: 1 }, Token::LeftBracket)))
+        );
+        assert_eq!(t.next(), Err(TokenError { at: 2, found: 'a' }));
     }
 }
