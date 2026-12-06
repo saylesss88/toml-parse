@@ -65,13 +65,13 @@ impl<'a> Tokenizer<'a> {
     ///
     /// Returns a [`TokenError`] if the next character cannot start a token.
     /// The error's offset points at that character.
-    pub fn next(&mut self) -> Result<Option<(Span, Token)>, TokenError> {
-        // 1. skip spaces and tabs
+    pub fn next_token(&mut self) -> Result<Option<(Span, Token<'a>)>, TokenError> {
+        // skip spaces and tabs
         while matches!(self.peek_char(), Some(' ' | '\t')) {
             self.bump_char();
         }
 
-        // 2. if '#', skip up to (not including) the newline
+        // if '#', skip up to (not including) the newline
         if self.peek_char() == Some('#') {
             while let Some(c) = self.peek_char() {
                 if c == '\n' {
@@ -189,14 +189,20 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// Characters allowed in a bare key, and in the bare words that become
+/// numbers and booleans.
+fn is_keylike(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn tokens(src: &str) -> Vec<Token> {
+    fn tokens(src: &str) -> Vec<Token<'_>> {
         let mut t = Tokenizer::new(src);
         let mut out = Vec::new();
-        while let Some((_span, tok)) = t.next().unwrap() {
+        while let Some((_span, tok)) = t.next_token().unwrap() {
             out.push(tok);
         }
         out
@@ -297,14 +303,14 @@ mod tests {
     fn tokens_have_spans() {
         let mut t = Tokenizer::new(" [\r\n");
         assert_eq!(
-            t.next(),
+            t.next_token(),
             Ok(Some((Span { start: 1, end: 2 }, Token::LeftBracket)))
         );
         assert_eq!(
-            t.next(),
+            t.next_token(),
             Ok(Some((Span { start: 2, end: 4 }, Token::Newline)))
         );
-        assert_eq!(t.next(), Ok(None));
+        assert_eq!(t.next_token(), Ok(None));
     }
 
     #[test]
@@ -349,11 +355,54 @@ mod tests {
 
     #[test]
     fn unexpected_char_is_an_error() {
-        let mut t = Tokenizer::new("[ a");
+        let mut t = Tokenizer::new("[ @");
         assert_eq!(
-            t.next(),
+            t.next_token(),
             Ok(Some((Span { start: 0, end: 1 }, Token::LeftBracket)))
         );
-        assert_eq!(t.next(), Err(TokenError { at: 2, found: 'a' }));
+        assert_eq!(t.next_token(), Err(TokenError { at: 2, found: '@' }));
+    }
+
+    #[test]
+    fn take_while_reads_matching_prefix() {
+        let mut t = Tokenizer::new("abc_123 = 1");
+
+        let word = t.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
+
+        assert_eq!(word, "abc_123");
+        assert_eq!(t.peek_char(), Some(' '));
+    }
+
+    #[test]
+    fn take_while_edge_cases() {
+        // 1. Nothing matches: returns empty string, cursor doesn't move
+        // take_while breaks immediately on the first non-matching character
+        let mut t = Tokenizer::new("= 123");
+        assert_eq!(t.take_while(|c| c.is_ascii_alphanumeric()), "");
+        assert_eq!(t.peek_char(), Some('='));
+
+        // 2. Everything matches: consumes to EOF cleanly
+        let mut t = Tokenizer::new("hello");
+        assert_eq!(t.take_while(|c| c.is_ascii_alphabetic()), "hello");
+        assert_eq!(t.peek_char(), None);
+    }
+
+    #[test]
+    fn bare_words_are_keylike() {
+        use Token::*;
+        assert_eq!(
+            tokens("name = 1"),
+            vec![Keylike("name"), Equals, Keylike("1")]
+        );
+        assert_eq!(
+            tokens("dev-deps true"),
+            vec![Keylike("dev-deps"), Keylike("true")]
+        );
+    }
+
+    #[test]
+    fn dots_split_bare_words() {
+        use Token::*;
+        assert_eq!(tokens("a.b"), vec![Keylike("a"), Period, Keylike("b")]);
     }
 }
