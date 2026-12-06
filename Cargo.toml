@@ -1,0 +1,11 @@
+[package]
+name = "toml-parse"
+version = "0.1.0"
+edition = "2024"
+categories = ["config", "encoding", "parser-implementations"]
+description = "Minimal TOML library with few dependencies with support for parsing cargo manifests"
+keywords = ["toml"]
+repository = "https://github.com/saylesss88/toml-parse"
+license = "Apache-2.0"
+
+[dependencies]
