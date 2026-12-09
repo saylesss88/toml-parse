@@ -34,7 +34,7 @@ pub enum Token<'a> {
     Keylike(&'a str),
     Whitespace(&'a str),
     Comment(&'a str), // #
-    String(&'a str),
+    String(Cow<'a, str>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -105,34 +105,8 @@ impl<'a> Tokenizer<'a> {
             Some('.') => Token::Period,
             Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
-            Some('\'') => {
             Some('\'') => self.literal_string(start)?,
-                let content_start = self.pos; // just past the opening quote
-                loop {
-                    match self.peek_char() {
-                        Some('\'') => {
-                            // the string closed:
-                            // 1. slice the content (before bumping!)
-                            // 2. bump the closing quote
-                            // 3. break out with the token
-                            let text = &self.src[content_start..self.pos];
-                            self.bump_char();
-                            break Token::String(text);
-                        }
-                        Some('\n') | None => {
-                            return Err(TokenError::new(
-                                self.span_from(start),
-                                TokenErrorKind::UnterminatedString,
-                            ));
-                        }
-                        Some(_) => {
-                            // a normal char: take it and keep looping
-                            todo!()
-                        }
-                    }
-                }
-            }
-
+            Some('"') => self.basic_string(start)?,
             Some('#') => {
                 self.take_while(is_comment_char);
                 Token::Comment(&self.src[start..self.pos])
@@ -207,6 +181,7 @@ impl<'a> Tokenizer<'a> {
     fn span_from(&self, start: usize) -> Span {
         Span::new(start, self.pos)
     }
+
     /// Reads a literal string (`'...'`). The opening quote has already been
     /// taken; `start` is its position. No escapes, so the value always
     /// borrows from the source.
@@ -227,6 +202,65 @@ impl<'a> Tokenizer<'a> {
                 }
                 Some(_) => {
                     self.bump_char();
+                }
+            }
+        }
+    }
+
+    /// Reads a basic string (`"..."`). The opening quote has already been
+    /// taken; `start` is its position. Borrows from the source unless an
+    /// escape forces a new `String` to be built.
+    fn basic_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
+        let content_start = self.pos;
+        let mut owned: Option<String> = None;
+        loop {
+            match self.peek_char() {
+                Some('"') => {
+                    let text = &self.src[content_start..self.pos];
+                    self.bump_char();
+                    let val = match owned {
+                        Some(s) => Cow::Owned(s),
+                        None => Cow::Borrowed(text),
+                    };
+                    return Ok(Token::String(val));
+                }
+                Some('\n') | None => {
+                    return Err(TokenError::new(
+                        self.span_from(start),
+                        TokenErrorKind::UnterminatedString,
+                    ));
+                }
+                Some('\\') => {
+                    // Lazily allocate on the first escape, copying everything before '\'
+                    let buf =
+                        owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
+
+                    let esc_start = self.pos;
+                    self.bump_char(); // step over the backslash
+                    match self.bump_char() {
+                        Some('n') => buf.push('\n'),
+                        Some('t') => buf.push('\t'),
+                        Some('\\') => buf.push('\\'),
+                        Some('"') => buf.push('"'),
+                        Some(other) => {
+                            return Err(TokenError::new(
+                                self.span_from(esc_start),
+                                TokenErrorKind::Unexpected(other),
+                            ));
+                        }
+                        None => {
+                            return Err(TokenError::new(
+                                self.span_from(start),
+                                TokenErrorKind::UnterminatedString,
+                            ));
+                        }
+                    }
+                }
+                Some(c) => {
+                    self.bump_char();
+                    if let Some(buf) = &mut owned {
+                        buf.push(c);
+                    }
                 }
             }
         }
