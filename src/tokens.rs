@@ -11,6 +11,12 @@ pub struct Span {
     pub end: usize,
 }
 
+impl Span {
+    pub fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token<'a> {
     LeftBracket,  // [
@@ -133,24 +139,15 @@ impl<'a> Tokenizer<'a> {
                 Token::Keylike(&self.src[start..self.pos])
             }
             Some(c) => {
-                return Err(TokenError {
-                    span: Span {
-                        start,
-                        end: self.pos,
-                    },
-                    kind: TokenErrorKind::Unexpected(c),
-                });
+                return Err(TokenError::new(
+                    self.span_from(start),
+                    TokenErrorKind::Unexpected(c),
+                ));
             }
         };
 
         // return the token with its span
-        Ok(Some((
-            Span {
-                start,
-                end: self.pos,
-            },
-            token,
-        )))
+        Ok(Some((self.span_from(start), token)))
     }
 
     /// Look at the next char without taking it
@@ -201,6 +198,11 @@ impl<'a> Tokenizer<'a> {
     fn whitespace_token(&mut self, start: usize) -> Token<'a> {
         while self.eatc(' ') || self.eatc('\t') {}
         Token::Whitespace(&self.src[start..self.pos])
+    }
+
+    /// Span from `start` up to the current position.
+    fn span_from(&self, start: usize) -> Span {
+        Span::new(start, self.pos)
     }
 }
 
@@ -360,16 +362,13 @@ mod tests {
         let mut t = Tokenizer::new(" [\r\n");
         assert_eq!(
             t.next_token(),
-            Ok(Some((Span { start: 0, end: 1 }, Token::Whitespace(" "))))
+            Ok(Some((Span::new(0, 1), Token::Whitespace(" "))))
         );
         assert_eq!(
             t.next_token(),
-            Ok(Some((Span { start: 1, end: 2 }, Token::LeftBracket)))
+            Ok(Some((Span::new(1, 2), Token::LeftBracket)))
         );
-        assert_eq!(
-            t.next_token(),
-            Ok(Some((Span { start: 2, end: 4 }, Token::Newline)))
-        );
+        assert_eq!(t.next_token(), Ok(Some((Span::new(2, 4), Token::Newline))));
     }
 
     #[test]
@@ -424,16 +423,16 @@ mod tests {
         let mut t = Tokenizer::new("[ @");
         assert_eq!(
             t.next_token(),
-            Ok(Some((Span { start: 0, end: 1 }, Token::LeftBracket)))
+            Ok(Some((Span::new(0, 1), Token::LeftBracket)))
         );
         assert_eq!(
             t.next_token(),
-            Ok(Some((Span { start: 1, end: 2 }, Token::Whitespace(" "))))
+            Ok(Some((Span::new(1, 2), Token::Whitespace(" "))))
         );
         assert_eq!(
             t.next_token(),
             Err(TokenError {
-                span: Span { start: 2, end: 3 },
+                span: Span::new(2, 3),
                 kind: TokenErrorKind::Unexpected('@'),
             })
         )
@@ -445,7 +444,7 @@ mod tests {
         assert_eq!(
             t.next_token(),
             Err(TokenError {
-                span: Span { start: 0, end: 2 },
+                span: Span::new(0, 2),
                 kind: TokenErrorKind::Unexpected('é'),
             })
         );
@@ -506,7 +505,7 @@ mod tests {
         assert_eq!(tokens("#\tx"), vec![Token::Comment("#\tx")]);
         assert_eq!(
             t.next_token(),
-            Ok(Some((Span { start: 0, end: 3 }, Token::Comment("#\tx"))))
+            Ok(Some((Span::new(0, 3), Token::Comment("#\tx"))))
         )
     }
 }
