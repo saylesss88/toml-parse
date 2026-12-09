@@ -68,8 +68,7 @@ impl<'a> Tokenizer<'a> {
 
     /// Returns the next token and the span of source text it came from.
     ///
-    /// Spaces, tabs and comments before the token are skipped and are not
-    /// part of its span. Newlines are not skipped: they end statements in
+    /// Newlines are not skipped: they end statements in
     /// TOML, so they are returned as [`Token::Newline`].
     ///
     /// Returns `Ok(None)` at the end of the input.
