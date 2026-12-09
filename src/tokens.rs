@@ -23,6 +23,8 @@ pub enum Token<'a> {
     Newline,      // \n
     Colon,        // :
     Keylike(&'a str),
+    Whitespace(&'a str),
+    Comment(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -70,21 +72,6 @@ impl<'a> Tokenizer<'a> {
     /// Returns a [`TokenError`] if the next character cannot start a token.
     /// The error's offset points at that character.
     pub fn next_token(&mut self) -> Result<Option<(Span, Token<'a>)>, TokenError> {
-        // skip spaces and tabs
-        while matches!(self.peek_char(), Some(' ' | '\t')) {
-            self.bump_char();
-        }
-
-        // if '#', skip up to (not including) the newline
-        if self.peek_char() == Some('#') {
-            while let Some(c) = self.peek_char() {
-                if c == '\n' {
-                    break;
-                }
-                self.bump_char();
-            }
-        }
-
         // remember where this token starts
         let start = self.pos;
 
@@ -100,6 +87,11 @@ impl<'a> Tokenizer<'a> {
             Some(':') => Token::Colon,
             Some('\n') => Token::Newline,
             Some('.') => Token::Period,
+            Some(' ' | '\t') => self.whitespace_token(start),
+            Some('#') => {
+                self.take_while(is_comment_char);
+                Token::Comment(&self.src[start..self.pos])
+            }
             Some(c) if is_keylike(c) => {
                 self.take_while(is_keylike);
                 Token::Keylike(&self.src[start..self.pos])
@@ -169,6 +161,11 @@ impl<'a> Tokenizer<'a> {
         }
         &self.src[start..self.pos]
     }
+
+    fn whitespace_token(&mut self, start: usize) -> Token<'a> {
+        while self.eatc(' ') || self.eatc('\t') {}
+        Token::Whitespace(&self.src[start..self.pos])
+    }
 }
 
 /// Converts a byte `offset` in `src` into a 1-indexed `(line, col)` position.
@@ -202,6 +199,13 @@ fn is_keylike(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
+fn is_comment_char(c: char) -> bool {
+    match c {
+        '\t' => true,
+        c if c.is_ascii_control() => false,
+        _ => true,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
