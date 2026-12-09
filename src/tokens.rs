@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 /// A range of bytes in the source text, used to say where something came from.
 ///
 /// `start` is inclusive and `end` is exclusive, so `&src[span.start..span.end]`
@@ -104,6 +106,7 @@ impl<'a> Tokenizer<'a> {
             Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
             Some('\'') => {
+            Some('\'') => self.literal_string(start)?,
                 let content_start = self.pos; // just past the opening quote
                 loop {
                     match self.peek_char() {
@@ -203,6 +206,30 @@ impl<'a> Tokenizer<'a> {
     /// Span from `start` up to the current position.
     fn span_from(&self, start: usize) -> Span {
         Span::new(start, self.pos)
+    }
+    /// Reads a literal string (`'...'`). The opening quote has already been
+    /// taken; `start` is its position. No escapes, so the value always
+    /// borrows from the source.
+    fn literal_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
+        let content_start = self.pos;
+        loop {
+            match self.peek_char() {
+                Some('\'') => {
+                    let text = &self.src[content_start..self.pos];
+                    self.bump_char();
+                    return Ok(Token::String(Cow::Borrowed(text)));
+                }
+                Some('\n') | None => {
+                    return Err(TokenError::new(
+                        self.span_from(start),
+                        TokenErrorKind::UnterminatedString,
+                    ));
+                }
+                Some(_) => {
+                    self.bump_char();
+                }
+            }
+        }
     }
 }
 
