@@ -22,14 +22,18 @@ pub enum Token<'a> {
     Period,       // .
     Newline,      // \n
     Colon,        // :
-
     Keylike(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TokenError {
-    pub at: usize, // byte offset
-    pub found: char,
+    pub span: Span,
+    pub kind: TokenErrorKind,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TokenErrorKind {
+    Unexpected(char),
 }
 
 /// Reads TOML source one character at a time.
@@ -102,8 +106,11 @@ impl<'a> Tokenizer<'a> {
             }
             Some(c) => {
                 return Err(TokenError {
-                    at: start,
-                    found: c,
+                    span: Span {
+                        start,
+                        end: self.pos,
+                    },
+                    kind: TokenErrorKind::Unexpected(c),
                 });
             }
         };
@@ -360,7 +367,25 @@ mod tests {
             t.next_token(),
             Ok(Some((Span { start: 0, end: 1 }, Token::LeftBracket)))
         );
-        assert_eq!(t.next_token(), Err(TokenError { at: 2, found: '@' }));
+        assert_eq!(
+            t.next_token(),
+            Err(TokenError {
+                span: Span { start: 2, end: 3 },
+                kind: TokenErrorKind::Unexpected('@'),
+            })
+        );
+    }
+
+    #[test]
+    fn error_span_covers_whole_multibyte_char() {
+        let mut t = Tokenizer::new("é");
+        assert_eq!(
+            t.next_token(),
+            Err(TokenError {
+                span: Span { start: 0, end: 2 },
+                kind: TokenErrorKind::Unexpected('é'),
+            })
+        );
     }
 
     #[test]
