@@ -19,12 +19,13 @@ pub enum Token<'a> {
     RightBrace,   // }
     Equals,       // =
     Comma,        // ,
+    Plus,         // +
     Period,       // .
     Newline,      // \n
     Colon,        // :
     Keylike(&'a str),
     Whitespace(&'a str),
-    Comment(&'a str),
+    Comment(&'a str), // #
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,6 +88,7 @@ impl<'a> Tokenizer<'a> {
             Some(':') => Token::Colon,
             Some('\n') => Token::Newline,
             Some('.') => Token::Period,
+            Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
             Some('#') => {
                 self.take_while(is_comment_char);
@@ -199,6 +201,8 @@ fn is_keylike(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
+/// Once inside a comment, no control characters are allowed
+/// accept for tabs
 fn is_comment_char(c: char) -> bool {
     match c {
         '\t' => true,
@@ -206,10 +210,17 @@ fn is_comment_char(c: char) -> bool {
         _ => true,
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Tokenizes the entirety of `src` and returns the tokens without their spans.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src` contains an unexpected character that causes
+    /// [`Tokenizer::next_token`] to return an error.
     fn tokens(src: &str) -> Vec<Token<'_>> {
         let mut t = Tokenizer::new(src);
         let mut out = Vec::new();
@@ -433,5 +444,16 @@ mod tests {
     fn dots_split_bare_words() {
         use Token::*;
         assert_eq!(tokens("a.b"), vec![Keylike("a"), Period, Keylike("b")]);
+    }
+
+    #[test]
+    fn tab_inside_comment_allowed() {
+        let mut t = Tokenizer::new("#\tx");
+        assert_eq!(tokens("#\tx"), vec![Token::Comment("#\tx")]);
+        // assert_eq!(
+        //     t.next_token(),
+        //     Ok(Some((Span { start: 0, end: 3 }, Token::Comment("#\tx"))))
+        // );
+        assert_eq!(t.next_token(), Ok(None));
     }
 }
