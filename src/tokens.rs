@@ -157,6 +157,14 @@ impl<'a> Tokenizer<'a> {
         false
     }
 
+    fn eat_str(&mut self, s: &str) -> bool {
+        if self.src[self.pos..].starts_with(s) {
+            self.pos += s.len();
+            return true;
+        }
+        false
+    }
+
     /// Takes chars while `keep` returns `true`, and returns
     /// the text taken. Stops in front of the first char that
     /// doesn't match.
