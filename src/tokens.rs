@@ -88,7 +88,7 @@ impl<'a> Tokenizer<'a> {
         // remember where this token starts
         let start = self.pos;
 
-        // take one chare and decide which token it is
+        // take one char and decide which token it is
         let token = match self.bump_char() {
             None => return Ok(None),
             Some('[') => Token::LeftBracket,
