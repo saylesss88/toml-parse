@@ -26,6 +26,7 @@ pub enum Token<'a> {
     Keylike(&'a str),
     Whitespace(&'a str),
     Comment(&'a str), // #
+    String(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ impl TokenError {
 #[derive(Debug, PartialEq, Eq)]
 pub enum TokenErrorKind {
     Unexpected(char),
+    UnterminatedString,
 }
 
 /// Reads TOML source one character at a time.
@@ -95,6 +97,33 @@ impl<'a> Tokenizer<'a> {
             Some('.') => Token::Period,
             Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
+            Some('\'') => {
+                let content_start = self.pos; // just past the opening quote
+                loop {
+                    match self.peek_char() {
+                        Some('\'') => {
+                            // the string closed:
+                            // 1. slice the content (before bumping!)
+                            // 2. bump the closing quote
+                            // 3. break out with the token
+                            let text = &self.src[content_start..self.pos];
+                            self.bump_char();
+                            break Token::String(text);
+                        }
+                        Some('\n') | None => {
+                            return Err(TokenError::new(
+                                self.span_from(start),
+                                TokenErrorKind::UnterminatedString,
+                            ));
+                        }
+                        Some(_) => {
+                            // a normal char: take it and keep looping
+                            todo!()
+                        }
+                    }
+                }
+            }
+
             Some('#') => {
                 self.take_while(is_comment_char);
                 Token::Comment(&self.src[start..self.pos])
