@@ -22,9 +22,9 @@ impl<'a> Parser<'a> {
         Ok(self.tokens.clone().next_token()?)
     }
 
-    fn eat(&mut self, want: Token<'_>) -> Result<bool, Error> {
+    fn eat(&mut self, want: &Token<'_>) -> Result<bool, Error> {
         match self.peek()? {
-            Some((_, tok)) if tok == want => {
+            Some((_, tok)) if tok == *want => {
                 self.next()?;
                 Ok(true)
             }
@@ -32,9 +32,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn expect(&mut self, want: Token<'_>, expected: &'static str) -> Result<Span, Error> {
+    fn expect(&mut self, want: &Token<'_>, expected: &'static str) -> Result<Span, Error> {
         match self.next()? {
-            Some((span, found)) if found == want => Ok(span),
+            Some((span, found)) if found == *want => Ok(span),
             Some((span, found)) => Err(Error {
                 span,
                 kind: ErrorKind::Wanted {
@@ -92,7 +92,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn describe(t: &Token<'_>) -> &'static str {
+const fn describe(t: &Token<'_>) -> &'static str {
     match t {
         Token::Newline => "a newline",
         Token::Whitespace(_) => "whitespace",
@@ -111,8 +111,8 @@ mod tests {
     #[test]
     fn eat_takes_matching_tokens() {
         let mut p = Parser::new("==");
-        assert!(p.eat(Token::Equals).unwrap());
-        assert!(p.eat(Token::Equals).unwrap());
+        assert!(p.eat(&Token::Equals).unwrap());
+        assert!(p.eat(&Token::Equals).unwrap());
         assert_eq!(p.peek().unwrap(), None);
     }
 }

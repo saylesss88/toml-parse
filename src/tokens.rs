@@ -321,10 +321,7 @@ impl<'a> Tokenizer<'a> {
                 Some('"') => {
                     let text = &self.src[content_start..self.pos];
                     self.bump_char();
-                    let val = match owned {
-                        Some(s) => Cow::Owned(s),
-                        None => Cow::Borrowed(text),
-                    };
+                    let val = owned.map_or(Cow::Borrowed(text), Cow::Owned);
                     return Ok(Token::String {
                         val,
                         multiline: false,
@@ -480,13 +477,10 @@ impl<'a> Tokenizer<'a> {
                     let content_end = self.pos + (run - 3);
                     let text = &self.src[content_start..content_end];
                     self.pos += run; // move past every quote in the run
-                    let val = match owned {
-                        Some(mut s) => {
-                            s.push_str(&"\"".repeat(run - 3)); // the extra 0–2 content quotes
-                            Cow::Owned(s)
-                        }
-                        None => Cow::Borrowed(text),
-                    };
+                    let val = owned.map_or(Cow::Borrowed(text), |mut s| {
+                        s.push_str(&"\"".repeat(run - 3)); // the extra 0–2 content quotes
+                        Cow::Owned(s)
+                    });
                     return Ok(Token::String {
                         val,
                         multiline: true,
@@ -611,13 +605,13 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
 
 /// Characters allowed in a bare key, and in the bare words that become
 /// numbers and booleans: ASCII letters, digits, `_` and `-`.
-fn is_keylike(c: char) -> bool {
+const fn is_keylike(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
 /// Once inside a comment, no control characters are allowed
 /// except tab
-fn is_comment_char(c: char) -> bool {
+const fn is_comment_char(c: char) -> bool {
     match c {
         '\t' => true,
         c if c.is_ascii_control() => false,
@@ -626,7 +620,7 @@ fn is_comment_char(c: char) -> bool {
 }
 
 /// Whether `c` may appear unescaped inside a string.
-fn is_string_char(c: char, multiline: bool) -> bool {
+const fn is_string_char(c: char, multiline: bool) -> bool {
     match c {
         '\t' => true,
         '\n' => multiline,
@@ -677,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "multibyte character")]
     fn line_col_panics_inside_a_char() {
         line_col("é", 1); // byte 1 is in the middle of é
     }
@@ -827,7 +821,7 @@ mod tests {
                 span: Span::new(2, 3),
                 kind: TokenErrorKind::Unexpected('@'),
             })
-        )
+        );
     }
 
     #[test]
@@ -898,7 +892,7 @@ mod tests {
         assert_eq!(
             t.next_token(),
             Ok(Some((Span::new(0, 3), Token::Comment("#\tx"))))
-        )
+        );
     }
 
     #[test]

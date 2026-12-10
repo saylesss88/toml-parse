@@ -11,7 +11,7 @@
 //! [`Error`]. Tokenizer errors are wrapped in [`ErrorKind::Token`] by the
 //! `From<TokenError>` impl, which lets the parser use `?` on tokenizer calls.
 //!
-//! Every [`Error`] has a [`Span`] saying where in the source the problem is.use crate::tokens::{Span, TokenError, TokenErrorKind};
+//! Every [`Error`] has a [`Span`] saying where in the source the problem is.
 
 use crate::tokens::{Span, TokenError, TokenErrorKind};
 
