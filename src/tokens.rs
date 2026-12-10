@@ -96,6 +96,11 @@ pub enum TokenErrorKind {
     TooManyQuotes,
     /// A backslash followed by a character that isn't a supported escape.
     InvalidEscape(char),
+    /// `\u`/`\U` not followed by enough hex digits, or the number is not a
+    /// valid Unicode scalar value (e.g. a surrogate like D800).
+    InvalidUnicodeEscape,
+    /// A raw control character (e.g. NUL) inside a string.
+    ControlChar(char),
 }
 
 /// Reads TOML source one character at a time.
@@ -162,7 +167,7 @@ impl<'a> Tokenizer<'a> {
                 }
             }
             Some('"') => {
-                if self.eat_str("''") {
+                if self.eat_str("\"\"") {
                     self.multiline_basic_string(start)?
                 } else {
                     self.basic_string(start)?
@@ -326,10 +331,19 @@ impl<'a> Tokenizer<'a> {
                     // switch from borrowing to owning, copying what we have so far
                     let buf =
                         owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
-                    let c = self.read_escape(start)?;
-                    buf.push(c);
+                    if let Some(c) = self.read_escape(start, false)? {
+                        buf.push(c);
+                    }
                 }
                 Some(c) => {
+                    if !is_string_char(c, false) {
+                        // true for the multiline functions
+                        let at = self.pos;
+                        return Err(TokenError::new(
+                            Span::new(at, at + c.len_utf8()),
+                            TokenErrorKind::ControlChar(c),
+                        ));
+                    }
                     self.bump_char();
                     // only copy chars once we're building an owned String
                     if let Some(buf) = &mut owned {
@@ -392,7 +406,15 @@ impl<'a> Tokenizer<'a> {
                         multiline: true,
                     });
                 }
-                Some(_) => {
+                Some(c) => {
+                    if !is_string_char(c, false) {
+                        // true for the multiline functions
+                        let at = self.pos;
+                        return Err(TokenError::new(
+                            Span::new(at, at + c.len_utf8()),
+                            TokenErrorKind::ControlChar(c),
+                        ));
+                    }
                     self.bump_char();
                 }
             }
@@ -424,8 +446,9 @@ impl<'a> Tokenizer<'a> {
                 Some('\\') => {
                     let buf =
                         owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
-                    let c = self.read_escape(start)?;
-                    buf.push(c);
+                    if let Some(c) = self.read_escape(start, true)? {
+                        buf.push(c);
+                    }
                 }
                 Some('"') => {
                     let run = self.src[self.pos..]
@@ -479,17 +502,33 @@ impl<'a> Tokenizer<'a> {
     ///
     /// Supported: `\n \t \\ \b \f \" \r`. Anything else is
     /// [`TokenErrorKind::InvalidEscape`].
-    fn read_escape(&mut self, start: usize) -> Result<char, TokenError> {
+    /// Reads exactly `count` hex digits and turns them into a char.
+    fn read_escape(&mut self, start: usize, multiline: bool) -> Result<Option<char>, TokenError> {
         let esc_start = self.pos;
+
+        if multiline {
+            let after = &self.src[self.pos + 1..];
+            let rest = after.trim_start_matches([' ', '\t']);
+            if rest.starts_with('\n') || rest.starts_with("\r\n") {
+                self.bump_char(); // the backslash
+                while matches!(self.peek_char(), Some(' ' | '\t' | '\n')) {
+                    self.bump_char();
+                }
+                return Ok(None);
+            }
+        }
+
         self.bump_char(); // step over the backslash
         match self.bump_char() {
-            Some('n') => Ok('\n'),
-            Some('t') => Ok('\t'),
-            Some('\\') => Ok('\\'),
-            Some('b') => Ok('\u{8}'),
-            Some('f') => Ok('\u{c}'),
-            Some('"') => Ok('"'),
-            Some('r') => Ok('\r'),
+            Some('n') => Ok(Some('\n')),
+            Some('t') => Ok(Some('\t')),
+            Some('\\') => Ok(Some('\\')),
+            Some('b') => Ok(Some('\u{8}')),
+            Some('f') => Ok(Some('\u{c}')),
+            Some('"') => Ok(Some('"')),
+            Some('r') => Ok(Some('\r')),
+            Some('u') => self.read_hex(esc_start, 4).map(Some),
+            Some('U') => self.read_hex(esc_start, 8).map(Some),
             Some(other) => Err(TokenError::new(
                 self.span_from(esc_start),
                 TokenErrorKind::InvalidEscape(other),
@@ -499,6 +538,33 @@ impl<'a> Tokenizer<'a> {
                 TokenErrorKind::UnterminatedString,
             )),
         }
+    }
+
+    /// `esc_start` is the backslash position, used for the error span.
+    fn read_hex(&mut self, esc_start: usize, count: usize) -> Result<char, TokenError> {
+        let digits_start = self.pos;
+        for _ in 0..count {
+            match self.peek_char() {
+                Some(c) if c.is_ascii_hexdigit() => {
+                    self.bump_char();
+                }
+                _ => {
+                    return Err(TokenError::new(
+                        self.span_from(esc_start),
+                        TokenErrorKind::InvalidUnicodeEscape,
+                    ));
+                }
+            }
+        }
+        u32::from_str_radix(&self.src[digits_start..self.pos], 16)
+            .ok()
+            .and_then(char::from_u32)
+            .ok_or_else(|| {
+                TokenError::new(
+                    self.span_from(esc_start),
+                    TokenErrorKind::InvalidUnicodeEscape,
+                )
+            })
     }
 }
 
@@ -543,6 +609,15 @@ fn is_comment_char(c: char) -> bool {
     }
 }
 
+/// Whether `c` may appear unescaped inside a string.
+fn is_string_char(c: char, multiline: bool) -> bool {
+    match c {
+        '\t' => true,
+        '\n' => multiline,
+        c => !c.is_ascii_control(), // also rejects DEL (0x7f) and lone '\r'
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +635,11 @@ mod tests {
             out.push(tok);
         }
         out
+    }
+
+    /// Returns the first token of `src`. Panics if there is none or it's an error.
+    fn first(src: &str) -> Token<'_> {
+        Tokenizer::new(src).next_token().unwrap().unwrap().1
     }
 
     #[test]
@@ -803,5 +883,95 @@ mod tests {
             t.next_token(),
             Ok(Some((Span::new(0, 3), Token::Comment("#\tx"))))
         )
+    }
+
+    #[test]
+    fn empty_not_multiline() {
+        assert!(matches!(
+            first(r#""""#),
+            Token::String {
+                val: Cow::Borrowed(""),
+                multiline: false
+            }
+        ));
+    }
+
+    #[test]
+    fn multiline_borrowed() {
+        let mut t = Tokenizer::new(r#""""ab""""#);
+        let (span, tok) = t.next_token().unwrap().unwrap();
+
+        assert_eq!(span, Span::new(0, 8));
+        assert!(matches!(
+            tok,
+            Token::String {
+                val: Cow::Borrowed("ab"),
+                multiline: true
+            }
+        ));
+    }
+
+    #[test]
+    fn unicode_escapes() {
+        assert_eq!(
+            first(r#""\u00E9""#),
+            Token::String {
+                val: "é".into(),
+                multiline: false
+            }
+        );
+        assert_eq!(
+            first(r#""\U0001F600""#),
+            Token::String {
+                val: "😀".into(),
+                multiline: false
+            }
+        );
+    }
+
+    #[test]
+    fn bad_unicode_escapes() {
+        for src in [r#""\u12""#, r#""\uD800""#, r#""\U00110000""#] {
+            let err = Tokenizer::new(src).next_token().unwrap_err();
+            assert_eq!(err.kind, TokenErrorKind::InvalidUnicodeEscape);
+        }
+    }
+
+    #[test]
+    fn line_ending_backslash_joins_lines() {
+        let src = "\"\"\"a \\\n   b\"\"\"";
+        assert_eq!(
+            first(src),
+            Token::String {
+                val: "a b".into(),
+                multiline: true
+            }
+        );
+    }
+
+    #[test]
+    fn line_ending_backslash_not_allowed_in_single_line() {
+        let err = Tokenizer::new("\"a\\ \nb\"").next_token().unwrap_err();
+        assert_eq!(err.kind, TokenErrorKind::InvalidEscape(' '));
+    }
+
+    #[test]
+    fn control_chars_rejected_but_tab_ok() {
+        let err = Tokenizer::new("\"a\u{0}b\"").next_token().unwrap_err();
+        assert_eq!(err.kind, TokenErrorKind::ControlChar('\u{0}'));
+        assert!(matches!(first("'a\tb'"), Token::String { .. }));
+    }
+
+    #[test]
+    fn too_many_quotes_and_unterminated() {
+        let e = Tokenizer::new("'''a''''''").next_token().unwrap_err();
+        assert_eq!(e.kind, TokenErrorKind::TooManyQuotes);
+        let e = Tokenizer::new("'abc").next_token().unwrap_err();
+        assert_eq!(e.kind, TokenErrorKind::UnterminatedString);
+    }
+
+    #[test]
+    fn colon_and_plus() {
+        assert_eq!(tokens(":+"), vec![Token::Colon, Token::Plus]);
     }
 }
