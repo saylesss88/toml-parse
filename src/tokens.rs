@@ -671,7 +671,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "multibyte character")]
+    #[should_panic(
+        expected = "end byte index 1 is not a char boundary; it is inside 'é' (bytes 0..2 of string)"
+    )]
     fn line_col_panics_inside_a_char() {
         line_col("é", 1); // byte 1 is in the middle of é
     }
