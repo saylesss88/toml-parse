@@ -110,8 +110,9 @@ pub enum TokenErrorKind {
 /// offset only ever moves forward and always lands on a UTF-8 character
 /// boundary, so it can be used to slice the source or to build a [`Span`].
 ///
-/// A `\r\n` pair is treated as a single `'\n'`, so code built on top never
-/// has to handle Windows line endings separately.
+/// Line breaks (`\r\n` and `\n`) are both treated as [`Token::Newline`], while
+/// multiline string values preserve `\r\n` as written.
+#[derive(Debug, Clone)]
 pub struct Tokenizer<'a> {
     /// The full text being tokenized.
     src: &'a str,
