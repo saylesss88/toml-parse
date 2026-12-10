@@ -1,3 +1,4 @@
+#![warn(missing_debug_implementations, rust_2018_idioms, missing_docs)]
 use std::borrow::Cow;
 
 /// A range of bytes in the source text, used to say where something came from.
