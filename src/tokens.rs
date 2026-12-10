@@ -113,7 +113,13 @@ impl<'a> Tokenizer<'a> {
                     self.literal_string(start)?
                 }
             }
-            Some('"') => self.basic_string(start)?,
+            Some('"') => {
+                if self.eat_str("''") {
+                    self.multiline_basic_string(start)?
+                } else {
+                    self.basic_string(start)?
+                }
+            }
             Some('#') => {
                 self.take_while(is_comment_char);
                 Token::Comment(&self.src[start..self.pos])
@@ -306,6 +312,70 @@ impl<'a> Tokenizer<'a> {
                 }
                 Some(_) => {
                     self.bump_char();
+                }
+            }
+        }
+    }
+
+    fn multiline_basic_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
+        self.eatc('\n');
+        let content_start = self.pos;
+        let mut owned: Option<String> = None;
+        loop {
+            match self.peek_char() {
+                None => {
+                    return Err(TokenError::new(
+                        self.span_from(start),
+                        TokenErrorKind::UnterminatedString,
+                    ));
+                }
+                Some('\\') => {
+                    let buf =
+                        owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
+                    let c = self.read_escape(start)?;
+                    buf.push(c);
+                }
+                Some('"') => {
+                    let run = self.src[self.pos..]
+                        .chars()
+                        .take_while(|&c| c == '"')
+                        .count();
+                    if run < 3 {
+                        self.bump_char();
+                        if let Some(buf) = &mut owned {
+                            buf.push('"');
+                        }
+                        continue;
+                    }
+                    if run > 5 {
+                        return Err(TokenError::new(
+                            self.span_from(start),
+                            TokenErrorKind::TooManyQuotes,
+                        ));
+                    }
+                    // 3..=5 quotes: the last 3 close the string, any extra
+                    // are content
+                    let content_end = self.pos + (run - 3);
+                    let text = &self.src[content_start..content_end];
+                    self.pos += run; // move past every quote in the run
+                    let val = match owned {
+                        Some(mut s) => {
+                            s.push_str(&"\"".repeat(run - 3)); // the extra 0–2 content quotes
+                            Cow::Owned(s)
+                        }
+                        None => Cow::Borrowed(text),
+                    };
+                    return Ok(Token::String {
+                        val,
+                        multiline: true,
+                    });
+                }
+
+                Some(c) => {
+                    self.bump_char();
+                    if let Some(buf) = &mut owned {
+                        buf.push(c);
+                    }
                 }
             }
         }
