@@ -34,7 +34,7 @@ pub enum Token<'a> {
     Keylike(&'a str),
     Whitespace(&'a str),
     Comment(&'a str), // #
-    String(Cow<'a, str>),
+    String { val: Cow<'a, str>, multiline: bool },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ impl TokenError {
 pub enum TokenErrorKind {
     Unexpected(char),
     UnterminatedString,
+    TooManyQuotes,
 }
 
 /// Reads TOML source one character at a time.
@@ -105,7 +106,13 @@ impl<'a> Tokenizer<'a> {
             Some('.') => Token::Period,
             Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
-            Some('\'') => self.literal_string(start)?,
+            Some('\'') => {
+                if self.eat_str("''") {
+                    self.multiline_literal_string(start)?
+                } else {
+                    self.literal_string(start)?
+                }
+            }
             Some('"') => self.basic_string(start)?,
             Some('#') => {
                 self.take_while(is_comment_char);
@@ -200,7 +207,10 @@ impl<'a> Tokenizer<'a> {
                 Some('\'') => {
                     let text = &self.src[content_start..self.pos];
                     self.bump_char();
-                    return Ok(Token::String(Cow::Borrowed(text)));
+                    return Ok(Token::String {
+                        val: Cow::Borrowed(text),
+                        multiline: false,
+                    });
                 }
                 Some('\n') | None => {
                     return Err(TokenError::new(
@@ -230,7 +240,10 @@ impl<'a> Tokenizer<'a> {
                         Some(s) => Cow::Owned(s),
                         None => Cow::Borrowed(text),
                     };
-                    return Ok(Token::String(val));
+                    return Ok(Token::String {
+                        val,
+                        multiline: false,
+                    });
                 }
                 Some('\n') | None => {
                     return Err(TokenError::new(
@@ -273,7 +286,50 @@ impl<'a> Tokenizer<'a> {
             }
         }
     }
-}
+
+    fn multiline_literal_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
+        // eat the leading newline
+        self.eatc('\n');
+        let content_start = self.pos;
+        loop {
+            match self.peek_char() {
+                None => {
+                    return Err(TokenError::new(
+                        self.span_from(start),
+                        TokenErrorKind::UnterminatedString,
+                    ));
+                }
+                Some('\'') => {
+                    let run = self.src[self.pos..]
+                        .chars()
+                        .take_while(|&c| c == '\'')
+                        .count();
+                    if run < 3 {
+                        self.bump_char();
+                        continue;
+                    }
+                    if run > 5 {
+                        return Err(TokenError::new(
+                            self.span_from(start),
+                            TokenErrorKind::TooManyQuotes,
+                        ));
+                    }
+                    // 3..=5 quotes: the last 3 close the string, any extra
+                    // are content
+                    let content_end = self.pos + (run - 3);
+                    let text = &self.src[content_start..content_end];
+                    self.pos += run; // move past every quote in the run
+                    return Ok(Token::String {
+                        val: Cow::Borrowed(text),
+                        multiline: true,
+                    });
+                }
+                Some(_) => {
+                    self.bump_char();
+                }
+            }
+        }
+    }
 
 /// Converts a byte `offset` in `src` into a 1-indexed `(line, col)` position.
 ///
