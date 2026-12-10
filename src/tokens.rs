@@ -54,6 +54,7 @@ pub enum TokenErrorKind {
     Unexpected(char),
     UnterminatedString,
     TooManyQuotes,
+    InvalidEscape(char),
 }
 
 /// Reads TOML source one character at a time.
@@ -389,10 +390,14 @@ impl<'a> Tokenizer<'a> {
         match self.bump_char() {
             Some('n') => Ok('\n'),
             Some('t') => Ok('\t'),
-            // ... '\\', '"', and the missing b, f, r
+            Some('\\') => Ok('\\'),
+            Some('b') => Ok('\u{8}'),
+            Some('f') => Ok('\u{c}'),
+            Some('"') => Ok('"'),
+            Some('r') => Ok('\r'),
             Some(other) => Err(TokenError::new(
                 self.span_from(esc_start),
-                TokenErrorKind::Unexpected(other),
+                TokenErrorKind::InvalidEscape(other),
             )),
             None => Err(TokenError::new(
                 self.span_from(start),
