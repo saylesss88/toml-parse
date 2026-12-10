@@ -1,4 +1,4 @@
-use crate::error::Error;
+use crate::error::{Error, ErrorKind};
 use crate::tokens::{Span, Token, Tokenizer};
 
 struct Parser<'a> {
@@ -33,7 +33,26 @@ impl<'a> Parser<'a> {
     }
 
     fn expect(&mut self, want: Token<'_>, expected: &'static str) -> Result<Span, Error> {
-        todo!()
+        match self.next()? {
+            Some((span, found)) if found == want => Ok(span),
+            Some((span, found)) => Err(Error {
+                span,
+                kind: ErrorKind::Wanted {
+                    expected,
+                    found: describe(&found),
+                },
+            }),
+            None => {
+                let end = self.src.len();
+                Err(Error {
+                    span: Span::new(end, end),
+                    kind: ErrorKind::Wanted {
+                        expected,
+                        found: "end of input",
+                    },
+                })
+            }
+        }
     }
     // spaces and tabs only
     fn skip_ws(&mut self) -> Result<(), Error> {
@@ -46,6 +65,18 @@ impl<'a> Parser<'a> {
     // ws, maybe a comment, then newline or EOF
     fn end_of_line(&mut self) -> Result<(), Error> {
         todo!()
+    }
+}
+
+fn describe(t: &Token<'_>) -> &'static str {
+    match t {
+        Token::Newline => "a newline",
+        Token::Whitespace(_) => "whitespace",
+        Token::Comment(_) => "a comment",
+        Token::Keylike(_) => "a word",
+        Token::String { .. } => "a string",
+        Token::Equals => "`=`",
+        _ => "punctuation",
     }
 }
 
