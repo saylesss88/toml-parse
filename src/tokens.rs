@@ -292,7 +292,14 @@ impl<'a> Tokenizer<'a> {
                         TokenErrorKind::UnterminatedString,
                     ));
                 }
-                Some(_) => {
+                Some(c) => {
+                    if !is_string_char(c, false) {
+                        let at = self.pos;
+                        return Err(TokenError::new(
+                            Span::new(at, at + c.len_utf8()),
+                            TokenErrorKind::ControlChar(c),
+                        ));
+                    }
                     self.bump_char();
                 }
             }
@@ -409,7 +416,7 @@ impl<'a> Tokenizer<'a> {
                     });
                 }
                 Some(c) => {
-                    if !is_string_char(c, false) {
+                    if !is_string_char(c, true) {
                         // true for the multiline functions
                         let at = self.pos;
                         return Err(TokenError::new(
@@ -431,8 +438,6 @@ impl<'a> Tokenizer<'a> {
     /// escapes like `\t` are decoded. As in [`basic_string`](Self::basic_string),
     /// the value borrows from the source until the first escape, then becomes
     /// an owned `String`.
-    ///
-    /// Not supported yet: the line-ending backslash and `\u` escapes.
     fn multiline_basic_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
         self.eatc('\n');
         let content_start = self.pos;
@@ -489,9 +494,18 @@ impl<'a> Tokenizer<'a> {
                 }
 
                 Some(c) => {
+                    if !is_string_char(c, true) {
+                        // true for the multiline functions
+                        let at = self.pos;
+                        return Err(TokenError::new(
+                            Span::new(at, at + c.len_utf8()),
+                            TokenErrorKind::ControlChar(c),
+                        ));
+                    }
+                    let at = self.pos;
                     self.bump_char();
                     if let Some(buf) = &mut owned {
-                        buf.push(c);
+                        buf.push_str(&self.src[at..self.pos]);
                     }
                 }
             }
@@ -504,7 +518,6 @@ impl<'a> Tokenizer<'a> {
     ///
     /// Supported: `\n \t \\ \b \f \" \r`. Anything else is
     /// [`TokenErrorKind::InvalidEscape`].
-    /// Reads exactly `count` hex digits and turns them into a char.
     fn read_escape(&mut self, start: usize, multiline: bool) -> Result<Option<char>, TokenError> {
         let esc_start = self.pos;
 
@@ -542,6 +555,7 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// Reads exactly `count` hex digits and turns them into a char.
     /// `esc_start` is the backslash position, used for the error span.
     fn read_hex(&mut self, esc_start: usize, count: usize) -> Result<char, TokenError> {
         let digits_start = self.pos;
