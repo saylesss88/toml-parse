@@ -14,11 +14,20 @@ pub struct Span {
 }
 
 impl Span {
+    /// Creates a span covering `start..end` (byte offsets).
     pub fn new(start: usize, end: usize) -> Self {
         Self { start, end }
     }
 }
 
+/// One meaningful piece of TOML source, such as `=`, a word, or a string.
+///
+/// The `'a` lifetime means tokens can *borrow* text straight from the
+/// original source instead of copying it. A token therefore cannot outlive
+/// the `&str` it was created from.
+///
+/// Whitespace and comments are kept as tokens (not thrown away) so that a
+/// later stage can report exact positions or reproduce the original file.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token<'a> {
     LeftBracket,  // [
@@ -29,31 +38,63 @@ pub enum Token<'a> {
     Comma,        // ,
     Plus,         // +
     Period,       // .
-    Newline,      // \n
+    /// A line break. Both `\n` and `\r\n` become this token.
+    Newline, // \n
     Colon,        // :
+    /// A bare word made of letters, digits, `_` and `-`, e.g. `name`,
+    /// `dev-deps`, `true` or `123`. The tokenizer does not decide whether it
+    /// is a key, number or boolean; that depends on context, so the parser
+    /// decides later.
     Keylike(&'a str),
+    /// A run of spaces and/or tabs (never newlines).
     Whitespace(&'a str),
-    Comment(&'a str), // #
-    String { val: Cow<'a, str>, multiline: bool },
+    /// A comment, including the leading `#`, up to (not including) the line end.
+    Comment(&'a str),
+    /// A string's *value*: the content between the quotes, with the quotes
+    /// removed and any escapes already resolved.
+    ///
+    /// - `val` is `Cow::Borrowed` when the value is identical to the source
+    ///   text (no allocation), and `Cow::Owned` when escapes forced a new
+    ///   `String` to be built.
+    /// - `multiline` records whether it was written with triple quotes. The
+    ///   parser needs this because TOML only allows single-line strings as keys.
+    ///
+    /// The token's [`Span`] still covers the quotes, so error messages can
+    /// point at the whole string as written.
+    String {
+        val: Cow<'a, str>,
+        multiline: bool,
+    },
 }
 
+/// A tokenizing failure: what went wrong ([`TokenErrorKind`]) and where ([`Span`]).
 #[derive(Debug, PartialEq, Eq)]
 pub struct TokenError {
+    /// The part of the source the error is about.
     pub span: Span,
+    /// What kind of error it is.
     pub kind: TokenErrorKind,
 }
 
 impl TokenError {
+    /// Creates an error of `kind` pointing at `span`.
     pub fn new(span: Span, kind: TokenErrorKind) -> Self {
         Self { span, kind }
     }
 }
 
+/// The ways tokenizing can fail.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TokenErrorKind {
+    /// A character that cannot start any token, e.g. `@`.
     Unexpected(char),
+    /// A string was opened but never closed (end of input, or a line break
+    /// inside a single-line string).
     UnterminatedString,
+    /// A run of more than 5 quote characters in a multiline string. Up to 2
+    /// quotes may appear right before the closing `"""`/`'''`, so 5 is the max.
     TooManyQuotes,
+    /// A backslash followed by a character that isn't a supported escape.
     InvalidEscape(char),
 }
 
@@ -66,11 +107,16 @@ pub enum TokenErrorKind {
 /// A `\r\n` pair is treated as a single `'\n'`, so code built on top never
 /// has to handle Windows line endings separately.
 pub struct Tokenizer<'a> {
+    /// The full text being tokenized.
     src: &'a str,
+    /// Byte offset of the next unread character.
     pos: usize,
 }
 
 impl<'a> Tokenizer<'a> {
+    /// Creates a tokenizer positioned at the start of `src`.
+    /// A leading UTF-8 byte-order mark (an invisible marker some editors add
+    /// to files) is skipped.
     pub fn new(src: &'a str) -> Tokenizer<'a> {
         let mut t = Self { src, pos: 0 };
         // Eat utf-8 BOM
@@ -87,8 +133,8 @@ impl<'a> Tokenizer<'a> {
     ///
     /// # Errors
     ///
-    /// Returns a [`TokenError`] if the next character cannot start a token.
-    /// The error's offset points at that character.
+    /// Returns a [`TokenError`] if the next character cannot start a token,
+    /// or if a string is malformed. The error's span says where.
     pub fn next_token(&mut self) -> Result<Option<(Span, Token<'a>)>, TokenError> {
         // remember where this token starts
         let start = self.pos;
@@ -108,6 +154,7 @@ impl<'a> Tokenizer<'a> {
             Some('+') => Token::Plus,
             Some(' ' | '\t') => self.whitespace_token(start),
             Some('\'') => {
+                // `''` after the first quote means we saw `'''` (multiline)
                 if self.eat_str("''") {
                     self.multiline_literal_string(start)?
                 } else {
@@ -142,6 +189,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Look at the next char without taking it
+    /// Like [`bump_char`](Self::bump_char), reports `\r\n` as `'\n'`.
     fn peek_char(&self) -> Option<char> {
         let rest = &self.src[self.pos..];
         if rest.starts_with("\r\n") {
@@ -152,6 +200,9 @@ impl<'a> Tokenizer<'a> {
 
     /// Takes the next char. A `\r\n` pair is returned as a single `'\n'`,
     /// so the rest of the tokenizer never sees `\r` before a newline.
+    ///
+    /// `pos` moves by the char's size in *bytes* (`len_utf8`), because a
+    /// char like `é` takes 2 bytes and slicing in the middle would panic.
     fn bump_char(&mut self) -> Option<char> {
         let rest = &self.src[self.pos..];
         if rest.starts_with("\r\n") {
@@ -163,6 +214,7 @@ impl<'a> Tokenizer<'a> {
         Some(c)
     }
 
+    /// Takes the next char only if it equals `c`. Returns whether it did.
     fn eatc(&mut self, c: char) -> bool {
         if self.peek_char() == Some(c) {
             self.bump_char();
@@ -171,6 +223,8 @@ impl<'a> Tokenizer<'a> {
         false
     }
 
+    /// Takes the text `s` only if the input starts with it. Returns whether
+    /// it did. Used to tell `"` from `"""`.
     fn eat_str(&mut self, s: &str) -> bool {
         if self.src[self.pos..].starts_with(s) {
             self.pos += s.len();
@@ -194,6 +248,8 @@ impl<'a> Tokenizer<'a> {
         &self.src[start..self.pos]
     }
 
+    /// Finishes a whitespace token. The first space/tab was already taken at
+    /// `start`; this swallows the rest of the run so `"   "` is one token.
     fn whitespace_token(&mut self, start: usize) -> Token<'a> {
         while self.eatc(' ') || self.eatc('\t') {}
         Token::Whitespace(&self.src[start..self.pos])
@@ -207,6 +263,10 @@ impl<'a> Tokenizer<'a> {
     /// Reads a literal string (`'...'`). The opening quote has already been
     /// taken; `start` is its position. No escapes, so the value always
     /// borrows from the source.
+    ///
+    /// Literal strings are "what you see is what you get": `'C:\path'` keeps
+    /// its backslash. The value is the text between the quotes, without them.
+    /// A line break before the closing quote is an error.
     fn literal_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
         let content_start = self.pos;
         loop {
@@ -235,6 +295,10 @@ impl<'a> Tokenizer<'a> {
     /// Reads a basic string (`"..."`). The opening quote has already been
     /// taken; `start` is its position. Borrows from the source unless an
     /// escape forces a new `String` to be built.
+    ///
+    /// `owned` stays `None` while the text matches the source exactly (cheap
+    /// borrow). At the first backslash we copy everything so far into a
+    /// `String`, then append each later char (and each decoded escape) to it.
     fn basic_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
         let content_start = self.pos;
         let mut owned: Option<String> = None;
@@ -259,6 +323,7 @@ impl<'a> Tokenizer<'a> {
                     ));
                 }
                 Some('\\') => {
+                    // switch from borrowing to owning, copying what we have so far
                     let buf =
                         owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
                     let c = self.read_escape(start)?;
@@ -266,6 +331,7 @@ impl<'a> Tokenizer<'a> {
                 }
                 Some(c) => {
                     self.bump_char();
+                    // only copy chars once we're building an owned String
                     if let Some(buf) = &mut owned {
                         buf.push(c);
                     }
@@ -274,6 +340,21 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// Reads a multiline literal string (`'''...'''`). The opening `'''` has
+    /// already been taken; `start` is where it began.
+    ///
+    /// The returned value is only the content: the surrounding `'''` are
+    /// syntax, not part of the text, so they are left out. We want that
+    /// because later code wants the string the author meant, not how it was
+    /// written, and the token's span still records the original position.
+    ///
+    /// Following the TOML rules:
+    /// - A newline right after the opening `'''` is dropped, so the content
+    ///   can start on its own line without a stray blank first line.
+    /// - Nothing is escaped, so the value borrows straight from the source.
+    /// - One or two `'` may appear inside. If the string ends with extra
+    ///   quotes (e.g. `''''` or `'''''`), the last three close the string
+    ///   and the extra ones are content. More than 5 in a row is an error.
     fn multiline_literal_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
         // eat the leading newline
         self.eatc('\n');
@@ -318,6 +399,16 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// Reads a multiline basic string (`"""..."""`). The opening `"""` has
+    /// already been taken; `start` is where it began.
+    ///
+    /// Works like [`multiline_literal_string`](Self::multiline_literal_string)
+    /// (quotes removed, first newline dropped, up to 5 quotes in a row), but
+    /// escapes like `\t` are decoded. As in [`basic_string`](Self::basic_string),
+    /// the value borrows from the source until the first escape, then becomes
+    /// an owned `String`.
+    ///
+    /// Not supported yet: the line-ending backslash and `\u` escapes.
     fn multiline_basic_string(&mut self, start: usize) -> Result<Token<'a>, TokenError> {
         self.eatc('\n');
         let content_start = self.pos;
@@ -382,8 +473,12 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
-    /// Reads one escape sequence. `self.pos` must be on the backslash;
+    /// Reads one escape sequence (like `\n`) and returns the character it
+    /// stands for. `self.pos` must be on the backslash;
     /// `start` is the string's opening quote, for the unterminated error.
+    ///
+    /// Supported: `\n \t \\ \b \f \" \r`. Anything else is
+    /// [`TokenErrorKind::InvalidEscape`].
     fn read_escape(&mut self, start: usize) -> Result<char, TokenError> {
         let esc_start = self.pos;
         self.bump_char(); // step over the backslash
@@ -433,13 +528,13 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
 }
 
 /// Characters allowed in a bare key, and in the bare words that become
-/// numbers and booleans.
+/// numbers and booleans: ASCII letters, digits, `_` and `-`.
 fn is_keylike(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
 /// Once inside a comment, no control characters are allowed
-/// accept for tabs
+/// except tab
 fn is_comment_char(c: char) -> bool {
     match c {
         '\t' => true,
