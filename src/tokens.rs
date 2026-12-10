@@ -252,30 +252,10 @@ impl<'a> Tokenizer<'a> {
                     ));
                 }
                 Some('\\') => {
-                    // Lazily allocate on the first escape, copying everything before '\'
                     let buf =
                         owned.get_or_insert_with(|| self.src[content_start..self.pos].to_string());
-
-                    let esc_start = self.pos;
-                    self.bump_char(); // step over the backslash
-                    match self.bump_char() {
-                        Some('n') => buf.push('\n'),
-                        Some('t') => buf.push('\t'),
-                        Some('\\') => buf.push('\\'),
-                        Some('"') => buf.push('"'),
-                        Some(other) => {
-                            return Err(TokenError::new(
-                                self.span_from(esc_start),
-                                TokenErrorKind::Unexpected(other),
-                            ));
-                        }
-                        None => {
-                            return Err(TokenError::new(
-                                self.span_from(start),
-                                TokenErrorKind::UnterminatedString,
-                            ));
-                        }
-                    }
+                    let c = self.read_escape(start)?;
+                    buf.push(c);
                 }
                 Some(c) => {
                     self.bump_char();
@@ -330,6 +310,27 @@ impl<'a> Tokenizer<'a> {
             }
         }
     }
+
+    /// Reads one escape sequence. `self.pos` must be on the backslash;
+    /// `start` is the string's opening quote, for the unterminated error.
+    fn read_escape(&mut self, start: usize) -> Result<char, TokenError> {
+        let esc_start = self.pos;
+        self.bump_char(); // step over the backslash
+        match self.bump_char() {
+            Some('n') => Ok('\n'),
+            Some('t') => Ok('\t'),
+            // ... '\\', '"', and the missing b, f, r
+            Some(other) => Err(TokenError::new(
+                self.span_from(esc_start),
+                TokenErrorKind::Unexpected(other),
+            )),
+            None => Err(TokenError::new(
+                self.span_from(start),
+                TokenErrorKind::UnterminatedString,
+            )),
+        }
+    }
+}
 
 /// Converts a byte `offset` in `src` into a 1-indexed `(line, col)` position.
 ///
