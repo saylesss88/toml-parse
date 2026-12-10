@@ -7,6 +7,13 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    #[must_use]
+    pub fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            tokens: Tokenizer::new(src),
+        }
+    }
     fn next(&mut self) -> Result<Option<(Span, Token<'a>)>, Error> {
         Ok(self.tokens.next_token()?)
     }
@@ -39,5 +46,18 @@ impl<'a> Parser<'a> {
     // ws, maybe a comment, then newline or EOF
     fn end_of_line(&mut self) -> Result<(), Error> {
         todo!()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eat_takes_matching_tokens() {
+        let mut p = Parser::new("==");
+        assert!(p.eat(Token::Equals).unwrap());
+        assert!(p.eat(Token::Equals).unwrap());
+        assert_eq!(p.peek().unwrap(), None);
     }
 }

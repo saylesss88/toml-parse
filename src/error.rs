@@ -13,6 +13,8 @@
 //!
 //! Every [`Error`] has a [`Span`] saying where in the source the problem is.use crate::tokens::{Span, TokenError, TokenErrorKind};
 
+use crate::tokens::{Span, TokenError, TokenErrorKind};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Error {
     pub span: Span,
