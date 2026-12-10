@@ -56,8 +56,12 @@ impl<'a> Parser<'a> {
     }
     // spaces and tabs only
     fn skip_ws(&mut self) -> Result<(), Error> {
-        todo!()
+        while let Some((_, Token::Whitespace(_))) = self.peek()? {
+            self.next()?;
+        }
+        Ok(())
     }
+
     // plus newlines and comments
     fn skip_trivia(&mut self) -> Result<(), Error> {
         todo!()
