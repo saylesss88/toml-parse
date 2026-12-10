@@ -54,6 +54,7 @@ impl<'a> Parser<'a> {
             }
         }
     }
+
     // spaces and tabs only
     fn skip_ws(&mut self) -> Result<(), Error> {
         while let Some((_, Token::Whitespace(_))) = self.peek()? {
@@ -74,7 +75,20 @@ impl<'a> Parser<'a> {
 
     // ws, maybe a comment, then newline or EOF
     fn end_of_line(&mut self) -> Result<(), Error> {
-        todo!()
+        self.skip_ws()?;
+        if let Some((_, Token::Comment(_))) = self.peek()? {
+            self.next()?;
+        }
+        match self.next()? {
+            Some((_, Token::Newline)) | None => Ok(()),
+            Some((span, found)) => Err(Error {
+                span,
+                kind: ErrorKind::Wanted {
+                    expected: "a newline",
+                    found: describe(&found),
+                },
+            }),
+        }
     }
 }
 
