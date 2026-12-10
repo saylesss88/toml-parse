@@ -64,8 +64,14 @@ impl<'a> Parser<'a> {
 
     // plus newlines and comments
     fn skip_trivia(&mut self) -> Result<(), Error> {
-        todo!()
+        while let Some((_, Token::Whitespace(_) | Token::Newline | Token::Comment(_))) =
+            self.peek()?
+        {
+            self.next()?;
+        }
+        Ok(())
     }
+
     // ws, maybe a comment, then newline or EOF
     fn end_of_line(&mut self) -> Result<(), Error> {
         todo!()
