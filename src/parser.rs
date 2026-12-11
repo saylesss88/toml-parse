@@ -1,12 +1,18 @@
 use crate::error::{Error, ErrorKind};
 use crate::tokens::{Span, Token, Tokenizer};
+use crate::{Table, Value};
 
+/// Recursive-descent parser that consumes [`Token`]s from a [`Tokenizer`]
+/// and builds a TOML [`Table`].
 struct Parser<'a> {
+    /// Original TOML source text, kept for computing end-of-input [`Span`]s.
     src: &'a str,
+    /// Underlying token stream.
     tokens: Tokenizer<'a>,
 }
 
 impl<'a> Parser<'a> {
+    /// Creates a new `Parser` positioned at the start of `src`.
     #[must_use]
     pub fn new(src: &'a str) -> Self {
         Self {
@@ -14,14 +20,20 @@ impl<'a> Parser<'a> {
             tokens: Tokenizer::new(src),
         }
     }
+
+    /// Consumes and returns the next `(Span, Token)` from the tokenizer,
+    /// or `Ok(None)` at end of input.
     fn next(&mut self) -> Result<Option<(Span, Token<'a>)>, Error> {
         Ok(self.tokens.next_token()?)
     }
 
+    /// Returns the next `(Span, Token)` without advancing the parser.
     fn peek(&self) -> Result<Option<(Span, Token<'a>)>, Error> {
         Ok(self.tokens.clone().next_token()?)
     }
 
+    /// Consumes the next token if it equals `want`, returning `true` if
+    /// consumed or `false` if the stream was left unchanged.
     fn eat(&mut self, want: &Token<'_>) -> Result<bool, Error> {
         match self.peek()? {
             Some((_, tok)) if tok == *want => {
@@ -32,6 +44,8 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Consumes the next token if it equals `want` and returns its [`Span`],
+    /// or returns an [`ErrorKind::Wanted`] error describing `expected`.
     fn expect(&mut self, want: &Token<'_>, expected: &'static str) -> Result<Span, Error> {
         match self.next()? {
             Some((span, found)) if found == *want => Ok(span),
@@ -42,20 +56,11 @@ impl<'a> Parser<'a> {
                     found: describe(&found),
                 },
             }),
-            None => {
-                let end = self.src.len();
-                Err(Error {
-                    span: Span::new(end, end),
-                    kind: ErrorKind::Wanted {
-                        expected,
-                        found: "end of input",
-                    },
-                })
-            }
+            None => Err(self.eof_error(expected)),
         }
     }
 
-    // spaces and tabs only
+    /// Skips horizontal whitespace (`spaces` and `tabs`) only.
     fn skip_ws(&mut self) -> Result<(), Error> {
         while let Some((_, Token::Whitespace(_))) = self.peek()? {
             self.next()?;
@@ -73,7 +78,8 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    // ws, maybe a comment, then newline or EOF
+    /// Consumes trailing horizontal whitespace, an optional comment, and
+    /// requires a newline or end of input.
     fn end_of_line(&mut self) -> Result<(), Error> {
         self.skip_ws()?;
         if let Some((_, Token::Comment(_))) = self.peek()? {
@@ -104,6 +110,24 @@ const fn describe(t: &Token<'_>) -> &'static str {
     }
 }
 
+/// Parses a TOML document string into a root [`Table`].
+///
+/// # Errors
+///
+/// Returns an [`Error`] if `src` contains invalid tokens or violates TOML syntax.
+///
+/// # Examples
+///
+/// ```text
+/// # use toml_parse::parse;
+/// let table = parse("name = \"toml-parse\"\n")?;
+/// assert!(table.get("name").is_some());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn parse(src: &str) -> Result<crate::Table, Error> {
+    Parser::new(src).document()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +138,11 @@ mod tests {
         assert!(p.eat(&Token::Equals).unwrap());
         assert!(p.eat(&Token::Equals).unwrap());
         assert_eq!(p.peek().unwrap(), None);
+    }
+
+    #[test]
+    fn key_reads_a_bare_word() {
+        let mut p = Parser::new("  name = 1");
+        assert_eq!(p.key().unwrap(), "name");
     }
 }
