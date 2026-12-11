@@ -68,8 +68,9 @@ impl Value {
     ///
     /// # Examples
     /// ```rust,no_run
+    /// use toml_parse::Value;
     /// let v = Value::Integer(5);  // tag: Integer, data: 5
-    /// v.type_name()               // self is that v
+    /// v.type_name();               // self is that v
     /// ```
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
@@ -167,5 +168,62 @@ fn write_key(f: &mut Formatter<'_>, k: &str) -> std::fmt::Result {
         f.write_str(k)
     } else {
         write_quoted(f, k)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // use super::*;
+    use crate::value::{Table, Value};
+
+    #[test]
+    fn display_float() {
+        assert_eq!(Value::Float(1.5).to_string(), "1.5");
+        assert_eq!(Value::Float(1.0).to_string(), "1.0");
+        assert_eq!(Value::Float(f64::NAN).to_string(), "nan");
+        assert_eq!(Value::Float(f64::NEG_INFINITY).to_string(), "-inf");
+    }
+
+    #[test]
+    fn get_on_non_table_is_none() {
+        assert_eq!(Value::Integer(1).get("a"), None);
+    }
+
+    #[test]
+    fn get_finds_key() {
+        let mut t = Table::new();
+        t.insert("name".to_string(), Value::String("jr".to_string()));
+        t.insert("age".to_string(), Value::Integer(39));
+        assert_eq!(t.get("age"), Some(&Value::Integer(39)));
+    }
+
+    #[test]
+    fn get_missing_key_is_none() {
+        let v = Value::Table(Table::new());
+        assert_eq!(v.get("age"), None);
+    }
+
+    #[test]
+    fn as_integer_on_integer() {
+        let v = Value::Integer(42);
+        assert_eq!(v.as_integer(), Some(42));
+    }
+
+    #[test]
+    fn as_integer_on_other_variant_is_none() {
+        let v = Value::String("42".to_string());
+        assert_eq!(v.as_integer(), None);
+    }
+
+    #[test]
+    fn as_str_on_string() {
+        let v = Value::String("jr".to_string());
+        assert_eq!(v.as_str(), Some("jr"));
+    }
+
+    #[test]
+    fn as_bool() {
+        assert_eq!(Value::Boolean(true).as_bool(), Some(true));
+        assert_eq!(Value::Integer(1).as_bool(), None);
     }
 }
