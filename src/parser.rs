@@ -68,8 +68,8 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    // plus newlines and comments
-    fn skip_trivia(&mut self) -> Result<(), Error> {
+    /// Skips whitespace, newlines, and comments.
+    fn skip_ws_and_comments(&mut self) -> Result<(), Error> {
         while let Some((_, Token::Whitespace(_) | Token::Newline | Token::Comment(_))) =
             self.peek()?
         {
@@ -96,8 +96,77 @@ impl<'a> Parser<'a> {
             }),
         }
     }
+
+    /// Parses a complete TOML document into its root [`Table`].
+    fn document(mut self) -> Result<Table, Error> {
+        let mut root = Table::new();
+        loop {
+            self.skip_ws_and_comments()?;
+            if self.peek()?.is_none() {
+                return Ok(root);
+            }
+            let (key, value) = self.key_value()?;
+            root.insert(key, value);
+            self.end_of_line()?;
+        }
+    }
+
+    /// Parses a single bare or quoted key, rejecting multiline strings.
+    fn key(&mut self) -> Result<String, Error> {
+        self.skip_ws()?;
+
+        // Layer 1: is there a token at all?
+        let Some((span, tok)) = self.next()? else {
+            return Err(self.eof_error("a key"));
+        };
+
+        // Layer 2: which kind of token is it?
+        match tok {
+            Token::Keylike(word) => Ok(word.to_string()),
+            Token::String { val, multiline } => {
+                if multiline {
+                    Err(Error {
+                        span,
+                        kind: ErrorKind::MultilineKey,
+                    })
+                } else {
+                    Ok(val.into_owned())
+                }
+            }
+            other => Err(Error {
+                span,
+                kind: ErrorKind::Wanted {
+                    expected: "a key",
+                    found: describe(&other),
+                },
+            }),
+        }
+    }
+
+    /// Parses a TOML value expression.
+    fn value(&mut self) -> Result<Value, Error> {
+        todo!()
+    }
+
+    /// Parses a `key = value` pair.
+    fn key_value(&mut self) -> Result<(String, Value), Error> {
+        todo!()
+    }
+
+    /// Builds an [`ErrorKind::Wanted`] error anchored at the end of `self.src`.
+    fn eof_error(&self, expected: &'static str) -> Error {
+        let end = self.src.len();
+        Error {
+            span: Span::new(end, end),
+            kind: ErrorKind::Wanted {
+                expected,
+                found: "end of input",
+            },
+        }
+    }
 }
 
+/// Returns a human-readable description of a [`Token`] for error messages.
 const fn describe(t: &Token<'_>) -> &'static str {
     match t {
         Token::Newline => "a newline",
