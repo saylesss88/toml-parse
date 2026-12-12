@@ -143,14 +143,33 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parses a TOML value expression.
+    /// Parses a TOML value. So far: strings and booleans.
     fn value(&mut self) -> Result<Value, Error> {
-        todo!()
+        let Some((span, tok)) = self.next()? else {
+            return Err(self.eof_error("a value"));
+        };
+        match tok {
+            Token::String { val, .. } => Ok(Value::String(val.into_owned())),
+            Token::Keylike("true") => Ok(Value::Boolean(true)),
+            Token::Keylike("false") => Ok(Value::Boolean(false)),
+            other => Err(Error {
+                span,
+                kind: ErrorKind::Wanted {
+                    expected: "a value",
+                    found: describe(&other),
+                },
+            }),
+        }
     }
 
     /// Parses a `key = value` pair.
     fn key_value(&mut self) -> Result<(String, Value), Error> {
-        todo!()
+        let key = self.key()?;
+        self.skip_ws()?;
+        self.expect(&Token::Equals, "`=`")?;
+        self.skip_ws()?;
+        let value = self.value()?;
+        Ok((key, value))
     }
 
     /// Builds an [`ErrorKind::Wanted`] error anchored at the end of `self.src`.
@@ -187,7 +206,7 @@ const fn describe(t: &Token<'_>) -> &'static str {
 ///
 /// # Examples
 ///
-/// ```text
+/// ```
 /// # use toml_parse::parse;
 /// let table = parse("name = \"toml-parse\"\n")?;
 /// assert!(table.get("name").is_some());
@@ -207,6 +226,29 @@ mod tests {
         assert!(p.eat(&Token::Equals).unwrap());
         assert!(p.eat(&Token::Equals).unwrap());
         assert_eq!(p.peek().unwrap(), None);
+    }
+
+    #[test]
+    fn parse_flat_document() {
+        let t = parse("# config\nname = \"tom\"\n\ndebug = true # inline\n").unwrap();
+        assert_eq!(t.get("name"), Some(&Value::String("tom".to_string())));
+        assert_eq!(t.get("debug"), Some(&Value::Boolean(true)));
+    }
+
+    #[test]
+    fn two_pairs_on_one_line_is_an_error() {
+        let err = parse("a = true b = false").unwrap_err();
+        assert_eq!(err.span, Span::new(9, 10));
+        assert_eq!(
+            err.kind,
+            ErrorKind::Wanted { expected: "a newline", found: "a word" }
+        );
+    }
+
+    #[test]
+    fn missing_equals_is_an_error() {
+        let err = parse("a true").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Wanted { expected: "`=`", found: "a word" });
     }
 
     #[test]
