@@ -4,7 +4,8 @@ use std::borrow::Cow;
 ///
 /// `start` is inclusive and `end` is exclusive, so `&src[span.start..span.end]`
 /// is exactly the text the span covers. Both are byte offsets, not character
-/// counts; use [`line_col`] to turn an offset into a human-readable position.
+/// counts; use [`Error::line_col`](crate::Error::line_col) to turn one into a
+/// line and column.
 #[derive(Eq, PartialEq, Debug, Clone, Copy)]
 pub struct Span {
     /// The start of the range.
@@ -101,6 +102,19 @@ pub enum TokenErrorKind {
     InvalidUnicodeEscape,
     /// A raw control character (e.g. NUL) inside a string.
     ControlChar(char),
+}
+
+impl std::fmt::Display for TokenErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unexpected(c) => write!(f, "unexpected character {c:?}"),
+            Self::UnterminatedString => f.write_str("unterminated string"),
+            Self::TooManyQuotes => f.write_str("more than 5 quotes in a row"),
+            Self::InvalidEscape(c) => write!(f, "invalid escape `\\{c}`"),
+            Self::InvalidUnicodeEscape => f.write_str("invalid unicode escape"),
+            Self::ControlChar(c) => write!(f, "control character {c:?} in string"),
+        }
+    }
 }
 
 /// Reads TOML source one character at a time.
@@ -586,7 +600,7 @@ impl<'a> Tokenizer<'a> {
 ///
 /// Panics if `offset` is greater than `src.len()` or does not lie on a UTF-8
 /// character boundary.
-fn line_col(src: &str, offset: usize) -> (usize, usize) {
+pub fn line_col(src: &str, offset: usize) -> (usize, usize) {
     let mut line = 1;
     let mut col = 1;
 
