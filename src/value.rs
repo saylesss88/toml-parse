@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter};
+
 /// A TOML table mapping string keys to [`Value`]s.
 ///
 /// Backed by [`BTreeMap`] rather than `HashMap` so key iteration order is
@@ -16,11 +19,6 @@
 /// let keys: Vec<&str> = table.keys().map(String::as_str).collect();
 /// assert_eq!(keys, vec!["host", "port"]);
 /// ```
-use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter};
-
-/// A table maps keys to values. `BTreeMap` (not `HashMap`) so iteration order is
-/// sorted and test output / Debug prints are stable.
 pub type Table = BTreeMap<String, Value>;
 
 /// A dynamically typed TOML value.
@@ -42,9 +40,13 @@ pub type Table = BTreeMap<String, Value>;
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// A string, with quotes removed and escapes already decoded.
     String(String),
+    /// A 64-bit signed integer, e.g. `42`, `-7`, `0xff`, `1_000`.
     Integer(i64),
+    /// A 64-bit float, including `inf` and `nan`.
     Float(f64),
+    /// `true` or `false`.
     Boolean(bool),
     /// An ordered sequence of TOML values.
     Array(Vec<Self>),
