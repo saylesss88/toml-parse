@@ -18,7 +18,7 @@ use std::fmt;
 use crate::tokens::{Span, TokenError, TokenErrorKind, line_col};
 
 /// A parsing failure: what went wrong ([`ErrorKind`]) and where ([`Span`]).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     /// The part of the source the error is about, as byte offsets.
     pub span: Span,
@@ -42,7 +42,7 @@ impl Error {
 }
 
 /// The ways parsing can fail.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorKind {
     /// The tokenizer rejected the text, e.g. an unclosed string.
     Token(TokenErrorKind),
