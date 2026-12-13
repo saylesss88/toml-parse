@@ -241,14 +241,23 @@ mod tests {
         assert_eq!(err.span, Span::new(9, 10));
         assert_eq!(
             err.kind,
-            ErrorKind::Wanted { expected: "a newline", found: "a word" }
+            ErrorKind::Wanted {
+                expected: "a newline",
+                found: "a word"
+            }
         );
     }
 
     #[test]
     fn missing_equals_is_an_error() {
         let err = parse("a true").unwrap_err();
-        assert_eq!(err.kind, ErrorKind::Wanted { expected: "`=`", found: "a word" });
+        assert_eq!(
+            err.kind,
+            ErrorKind::Wanted {
+                expected: "`=`",
+                found: "a word"
+            }
+        );
     }
 
     #[test]

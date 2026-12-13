@@ -85,7 +85,7 @@ impl TokenError {
 }
 
 /// The ways tokenizing can fail.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenErrorKind {
     /// A character that cannot start any token, e.g. `@`.
     Unexpected(char),
